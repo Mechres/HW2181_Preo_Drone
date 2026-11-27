@@ -1,0 +1,13 @@
+# ESP-IDF build output. Large, machine-specific, and the .bin embeds the AP SSID and LAN token.
+esp32_uart_ctrl/build/
+esp32_uart_ctrl/sdkconfig.old
+
+# Local credentials: real home Wi-Fi password + LAN control token. Copy from wifi_secrets.h.example.
+esp32_uart_ctrl/main/wifi_secrets.h
+
+# Full-flash readback backups (contain the compiled image, i.e. the AP SSID + LAN token)
+esp32_backup_*.bin
+
+# Python bytecode from swd_tools/ and re_tools/
+__pycache__/
+*.pyc

@@ -1,0 +1,69 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>HW2181 Drone</title>
+<style>
+ body{margin:0;background:#101418;color:#e8e8e8;font:15px system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+ #top{display:flex;justify-content:space-between;padding:10px 14px;background:#182028}
+ #bar{padding:6px 14px;font-size:13px;color:#9ab}
+ .row{display:flex;justify-content:space-around;margin:2vh 0}
+ .pad{width:40vmin;height:40vmin;max-width:240px;max-height:240px;border:2px solid #4a5a6a;border-radius:50%;position:relative;background:#182028}
+ .knob{width:34%;height:34%;border-radius:50%;background:#3d8bff;position:absolute;left:33%;top:33%}
+ .lbl{text-align:center;color:#8a9;font-size:12px;margin-top:4px}
+ button{font-size:18px;padding:14px 10px;margin:4px;border-radius:10px;border:0;color:#fff;flex:1}
+ #btns{display:flex;padding:0 10px} #tk{background:#2a8a3a} #ld{background:#c88a10} #st{background:#d02020;font-weight:700;width:96%;margin:6px 2%;display:block}
+ #rs{background:#2a6ad0;font-weight:700;width:96%;margin:6px 2%;display:none}
+ #warn{display:none;background:#7a2020;color:#fff;font-weight:700;padding:6px 14px;text-align:center}
+ body.lock .pad,body.lock #tk{opacity:.35;pointer-events:none}
+ label{margin:0 8px}
+</style></head><body>
+<div id="top"><b>HW2181 Drone</b><span id="conn">connecting…</span></div>
+<div id="bar">state <b id="s">-</b> | battery <b id="v">-</b> V | link <b id="l">-</b> | <span id="f"></span></div>
+<div id="warn">CONTROL LATCHED - sticks neutralised, takeoff disabled. Press RESUME when ready.</div>
+<div class="row">
+ <div><div class="pad" id="L"><div class="knob"></div></div><div class="lbl">throttle (up = climb, centre = hold) / yaw</div></div>
+ <div><div class="pad" id="R"><div class="knob"></div></div><div class="lbl">pitch / roll</div></div>
+</div>
+<div id="btns"><button id="tk">TAKEOFF</button><button id="ld">LAND</button></div>
+<button id="st">EMERGENCY STOP</button>
+<button id="rs">RESUME</button>
+<div style="padding:6px 14px;font-size:12px;color:#8a9">
+ <label><input type="checkbox" id="ip"> invert pitch</label><label><input type="checkbox" id="ir"> invert roll</label>
+ <label><input type="checkbox" id="iy"> invert yaw</label> &nbsp; limits: pitch/roll <b>60%</b>, yaw <b>50%</b>, throttle <b>100%</b>
+</div>
+<script>
+const LIM={p:0.6,r:0.6,y:0.5,t:1.0},NEU={pit:128,rol:128,thr:128,yaw:128};
+let ws,axes={...NEU},latched=false,backoff=1000;
+/* Never keep a stick value across a link drop or an estop: the ESP32 latches the control path when the
+   watchdog fires, but the page must not re-offer a stale full-throttle stick the moment it reconnects. */
+function neutral(){axes={...NEU};document.querySelectorAll('.knob').forEach(k=>{k.style.left='33%';k.style.top='33%'})}
+function lock(on){latched=on;document.body.classList.toggle('lock',on);
+ document.getElementById('warn').style.display=on?'block':'none';
+ document.getElementById('rs').style.display=on?'block':'none'}
+function mk(id,cb){const el=document.getElementById(id),k=el.firstElementChild; let act=null;
+ function set(e){const b=el.getBoundingClientRect(),cx=b.left+b.width/2,cy=b.top+b.height/2,R=b.width/2;
+  let x=(e.clientX-cx)/R,y=(cy-e.clientY)/R; const m=Math.hypot(x,y); if(m>1){x/=m;y/=m}
+  k.style.left=(33+x*33)+'%';k.style.top=(33-y*33)+'%';cb(x,y)}
+ el.addEventListener('pointerdown',e=>{act=e.pointerId;el.setPointerCapture(act);set(e)});
+ el.addEventListener('pointermove',e=>{if(e.pointerId===act)set(e)});
+ const end=e=>{if(e.pointerId===act){act=null;k.style.left='33%';k.style.top='33%';cb(0,0)}};
+ el.addEventListener('pointerup',end);el.addEventListener('pointercancel',end);}
+const v8=(u,lim,inv)=>Math.max(0,Math.min(255,Math.round(128+(inv?-u:u)*lim*127)));
+mk('L',(x,y)=>{axes.thr=v8(y,LIM.t,false);axes.yaw=v8(x,LIM.y,document.getElementById('iy').checked)});
+mk('R',(x,y)=>{axes.pit=v8(y,LIM.p,document.getElementById('ip').checked);axes.rol=v8(x,LIM.r,document.getElementById('ir').checked)});
+function send(s){if(ws&&ws.readyState===1)ws.send(s)}
+document.getElementById('tk').onclick=()=>{if(!latched)send('K')};document.getElementById('ld').onclick=()=>send('L');
+document.getElementById('st').onclick=()=>{lock(true);neutral();send('X')};
+document.getElementById('rs').onclick=()=>{lock(false);neutral();send('G')};
+function conn(){neutral();ws=new WebSocket('ws://'+location.host+'/ws');
+ ws.onopen=()=>{neutral();backoff=1000;if(location.hash.length>1)ws.send('T,'+location.hash.slice(1));document.getElementById('conn').textContent='connected'};
+ ws.onclose=()=>{neutral();document.getElementById('conn').textContent='DISCONNECTED (drone lands) - retrying…';setTimeout(conn,backoff);backoff=Math.min(backoff*2,5000)};
+  ws.onerror=()=>{try{ws.close()}catch(_){}};
+ ws.onmessage=e=>{try{const t=JSON.parse(e.data);
+  document.getElementById('s').textContent=['disarmed','?','FLYING','takeoff','landing'][t.st]??t.st;
+  document.getElementById('v').textContent=t.v.toFixed(2);document.getElementById('l').textContent=['none','RF','UART'][t.lk]??t.lk;
+  let d=t.age<0?` | no telemetry (rx:${t.raw??0}${t.inv?' inv':''})`:'';
+  document.getElementById('f').textContent=(t.fl&1?'LOW BATTERY ':'')+(t.fl&2?'LAND LATCH ':'')+(t.fl&4?'IMU ok':'IMU NOT calibrated')+d;
+   if(!!t.fs!==latched)lock(!!t.fs)}catch(_){}}}
+conn();
+/* while latched, send only the watchdog keepalive 'P' - never a stick value */
+setInterval(()=>send(latched?'P':`A,${axes.pit},${axes.rol},${axes.thr},${axes.yaw}`),50);
+</script></body></html>

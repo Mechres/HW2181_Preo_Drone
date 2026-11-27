@@ -152,3 +152,10 @@ Useful commands via `rpc.cmd(...)`: `halt`, `resume`, `reg pc`,
   of the halt and comes back empty. `mww`/`mwh` don't have this problem
   (they're meant for live/background writes and work with the target
   running).
+
+## Gotcha: debugger reset/halt can hang the I2C bus (found 2026-09-29)
+A `reset run` (or halting mid-transfer, or a script that dies after `halt`) can leave an I2C slave holding
+SDA (PA19) low. The drone then loops forever in its boot sensor init (`f_201c` LED blink 12x, PC ~ `0x1e3c`),
+`g64 = 0`, no link. Check `PAPORT` (`0x40000400`) bit 19 (SDA) and bit 18 (SCL): SDA low with SCL high is the
+signature. Recover with `swd_tools/i2c_recover.py` (or power-cycle). Also: the drone's real RAM is 8 KB
+(`0x20000000-0x20001fff`); addresses above read as 0 and ignore writes.
